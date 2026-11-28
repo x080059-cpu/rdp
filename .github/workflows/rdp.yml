@@ -2,6 +2,17 @@ name: Windows RDP via Tailscale
 
 on:
   workflow_dispatch:
+  schedule:
+    # every 6 hours, aligned to the job's 6h cap so a fresh box is queued
+    # to take over the moment the old one is killed
+    - cron: "0 */6 * * *"
+
+concurrency:
+  # one live machine at a time. cancel-in-progress: false makes the new run
+  # WAIT for the old one to hit its 6h timeout, then start immediately -
+  # no overlap, no hostname collision, no lost minutes.
+  group: rdp-live
+  cancel-in-progress: false
 
 jobs:
   rdp:
