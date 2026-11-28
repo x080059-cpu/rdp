@@ -58,7 +58,22 @@ try {
     Write-Host "scheduled task failed: $_"
 }
 
-# 5. desktop shortcut that opens a console already in the tools folder
+# 5. drag-and-drop GPU queue: drop a .blend in C:\work\gpu-queue, frames appear
+Copy-Item "$env:GITHUB_WORKSPACE\scripts\queue.ps1" -Destination $tools -Force
+New-Item -ItemType Directory -Force -Path "C:\work\gpu-queue" | Out-Null
+New-Item -ItemType Directory -Force -Path "C:\work\gpu-queue\done" | Out-Null
+try {
+    $qa = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\work\tools\queue.ps1" -WorkingDirectory $tools
+    $qt = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 2)
+    $qs = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName "GPUQueue" -Action $qa -Trigger $qt -Settings $qs -Force | Out-Null
+    Write-Host "scheduled task GPUQueue registered (watches C:\work\gpu-queue)"
+} catch {
+    Write-Host "GPUQueue task failed: $_"
+}
+
+# 6. desktop shortcut that opens a console already in the tools folder
 try {
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut("C:\Users\runneradmin\Desktop\GPU Workstation.lnk")
