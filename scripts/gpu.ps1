@@ -61,7 +61,7 @@ function Get-Worker {
         throw "GPU '$WorkerId' is not registered. Start the Kaggle notebook (it self-registers within ~30s)."
     }
     $w = @($rows)[0]
-    $age = (New-TimeSpan -Start ([datetime]$w.updated_at) -End (Get-Date).ToUniversalTime()).TotalSeconds
+    $age = ((Get-Date).ToUniversalTime() - ([datetime]$w.updated_at).ToUniversalTime()).TotalSeconds
     if ($age -gt 300) {
         Write-Warning "worker heartbeat is $([int]$age)s old - the GPU session may have died"
     }
@@ -80,9 +80,10 @@ function Put-Object([string]$local, [string]$obj) {
         throw ("$([math]::Round($len/1MB,1)) MB is over the 50 MB Supabase Free object limit. " +
                "Pack the blend, or use -Send on a smaller scene.")
     }
-    Invoke-RestMethod -Uri "$SB/storage/v1/object/$BUCKET/$obj" -Method Post -InFile $local `
-        -Headers @{ Authorization = "Bearer $env:SB_KEY"; "x-upsert" = "true"; "Content-Type" = "application/octet-stream" `
-                    "Content-Length" = "$len" } | Out-Null
+    $out = & curl.exe -s -S -X POST "$SB/storage/v1/object/$BUCKET/$obj" `
+        -H "Authorization: Bearer $env:SB_KEY" -H "x-upsert: true" `
+        -H "Content-Type: application/octet-stream" --data-binary "@$local"
+    if ($LASTEXITCODE -ne 0) { throw "upload failed: $out" }
     Write-Host "uploaded $obj ($([math]::Round($len/1KB)) KB)"
 }
 
