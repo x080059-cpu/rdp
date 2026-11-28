@@ -7,6 +7,8 @@ jobs:
   rdp:
     runs-on: windows-latest
     timeout-minutes: 360
+    permissions:
+      contents: write
     steps:
       - name: Enable RDP and set password
         shell: powershell
@@ -40,7 +42,16 @@ jobs:
           & $exe status
           $ip = & $exe ip -4
           Write-Host "TAILNET_IP=$ip"
-          Write-Host "::notice title=Tailnet IP::$ip"
+          # publish the IP to tailnet-ip.txt so it is readable while the job runs
+          $hdr = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; "X-GitHub-Api-Version" = "2022-11-28" }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/tailnet-ip.txt"
+          $sha = $null
+          try { $sha = (Invoke-RestMethod -Uri $uri -Headers $hdr -Method Get).sha } catch { }
+          $payload = @{ message = "record tailnet ip"; branch = "main"
+                        content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ip.Trim())) }
+          if ($sha) { $payload.sha = $sha }
+          Invoke-RestMethod -Uri $uri -Headers $hdr -Method Put -Body ($payload | ConvertTo-Json) -ContentType "application/json" | Out-Null
+          Write-Host "IP published to tailnet-ip.txt"
 
       - name: Keep session alive (max 6 hours)
         shell: powershell
