@@ -86,8 +86,10 @@ jobs:
           SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         continue-on-error: true
         run: |
-          Start-Process powershell -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-File","$env:GITHUB_WORKSPACE\scripts\sync.ps1" -WindowStyle Hidden
-          Write-Host "background sync started - C:\work uploads to Supabase every 5 minutes"
+          # seed one backup now, then the scheduled task repeats it every 5 min
+          powershell -NoProfile -ExecutionPolicy Bypass -File C:\work\tools\sync.ps1 -Once
+          Schtasks /run /tn WorkstationSync
+          Write-Host "backup running - C:\work syncs to Supabase every 5 minutes"
 
       - name: Keep session alive (max 6 hours)
         shell: powershell
