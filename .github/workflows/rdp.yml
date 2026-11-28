@@ -35,25 +35,18 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $msi = "$env:TEMP\tailscale.msi"
-          Write-Host "Downloading Tailscale..."
           Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile $msi -UseBasicParsing
-          Write-Host ("Downloaded {0:N1} MB" -f ((Get-Item $msi).Length / 1MB))
-          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart /l*v `"$env:TEMP\ts.log`"" -Wait -PassThru
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
           Write-Host "msiexec exit code: $($p.ExitCode)"
           $exe = "C:\Program Files\Tailscale\tailscale.exe"
-          if (-not (Test-Path $exe)) {
-            Write-Host "--- installer log tail ---"
-            Get-Content "$env:TEMP\ts.log" -Tail 40 -ErrorAction SilentlyContinue
-            throw "tailscale.exe not found at $exe after install"
-          }
+          if (-not (Test-Path $exe)) { throw "tailscale.exe not found after install" }
           Start-Sleep -Seconds 5
           & $exe up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=github-rdp
           if ($LASTEXITCODE -ne 0) { throw "tailscale up failed with exit code $LASTEXITCODE" }
           Start-Sleep -Seconds 5
-          & $exe status
           $ip = & $exe ip -4
           Write-Host "TAILNET_IP=$ip"
-          # publish the IP to tailnet-ip.txt so it is readable while the job runs
+          # publish the IP so it is readable while the job runs
           $hdr = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; "X-GitHub-Api-Version" = "2022-11-28" }
           $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/tailnet-ip.txt"
           $sha = $null
@@ -62,7 +55,86 @@ jobs:
                         content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($ip.Trim())) }
           if ($sha) { $payload.sha = $sha }
           Invoke-RestMethod -Uri $uri -Headers $hdr -Method Put -Body ($payload | ConvertTo-Json) -ContentType "application/json" | Out-Null
-          Write-Host "IP published to tailnet-ip.txt"
+
+      - name: Restore C:\work from Supabase
+        shell: powershell
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\work | Out-Null
+          try {
+            Invoke-WebRequest -Uri "$env:SB_URL/storage/v1/object/handoff/profile.zip" `
+              -Headers @{ Authorization = "Bearer $env:SB_KEY" } `
+              -OutFile "$env:TEMP\profile.zip" -UseBasicParsing -ErrorAction Stop
+            Expand-Archive -Path "$env:TEMP\profile.zip" -DestinationPath C:\work -Force
+            Write-Host "restored $((Get-ChildItem C:\work -Recurse -File).Count) files from Supabase"
+          } catch {
+            Write-Host "no saved profile yet - starting fresh"
+          }
+
+      - name: Self-provision apps from C:\work\apps.txt
+        shell: powershell
+        run: |
+          $manifest = "C:\work\apps.txt"
+          if (-not (Test-Path $manifest)) {
+            @(
+              "# One package per line. Installed on every boot.",
+              "# winget ids:  https://winget.run  e.g. Mozilla.Firefox",
+              "# choco ids:   prefix with choco:  e.g. choco:googlechrome",
+              "# Mozilla.Firefox",
+              "# 7zip.7zip",
+              "# Microsoft.VisualStudioCode",
+              "# choco:notepadplusplus"
+            ) | Set-Content -Path $manifest -Encoding UTF8
+            Write-Host "created default apps.txt - edit it on the machine to add apps"
+          }
+          $haveWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+          $haveChoco  = [bool](Get-Command choco  -ErrorAction SilentlyContinue)
+          Get-Content $manifest | ForEach-Object {
+            $line = $_.Trim()
+            if (-not $line -or $line.StartsWith("#")) { return }
+            if ($line.StartsWith("choco:")) {
+              $id = $line.Substring(6)
+              if ($haveChoco) { Write-Host "choco install $id"; choco install $id -y --no-progress | Out-Null }
+              else { Write-Host "skip $id - choco not available" }
+            } else {
+              if ($haveWinget) {
+                Write-Host "winget install $line"
+                winget install --id $line --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+              } else { Write-Host "skip $line - winget not available" }
+            }
+          }
+          Write-Host "provisioning done"
+
+      - name: Start background sync to Supabase
+        shell: powershell
+        env:
+          SB_URL: ${{ secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          $sync = @'
+$url = $env:SB_URL
+$key = $env:SB_KEY
+$log = "C:\sync.log"
+while ($true) {
+  Start-Sleep -Seconds 300
+  try {
+    if (Test-Path C:\work) {
+      Compress-Archive -Path C:\work\* -DestinationPath "$env:TEMP\profile.zip" -Force -ErrorAction Stop
+      Invoke-RestMethod -Method Post -Uri "$url/storage/v1/object/handoff/profile.zip" `
+        -Headers @{ Authorization = "Bearer $key"; "x-upsert" = "true" } `
+        -InFile "$env:TEMP\profile.zip" -ContentType "application/zip" | Out-Null
+      Add-Content $log "$(Get-Date -Format o) synced $((Get-Item "$env:TEMP\profile.zip").Length) bytes"
+    }
+  } catch {
+    Add-Content $log "$(Get-Date -Format o) sync FAILED: $_"
+  }
+}
+'@
+          Set-Content -Path C:\sync.ps1 -Value $sync -Encoding UTF8
+          Start-Process powershell -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-File","C:\sync.ps1" -WindowStyle Hidden
+          Write-Host "background sync started - C:\work uploads to Supabase every 5 minutes"
 
       - name: Keep session alive (max 6 hours)
         shell: powershell
