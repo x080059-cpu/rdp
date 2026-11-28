@@ -21,6 +21,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Enable RDP and set password
         shell: powershell
         run: |
@@ -61,79 +63,22 @@ jobs:
         env:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: |
-          New-Item -ItemType Directory -Force -Path C:\work | Out-Null
-          try {
-            Invoke-WebRequest -Uri "$env:SB_URL/storage/v1/object/handoff/profile.zip" `
-              -Headers @{ Authorization = "Bearer $env:SB_KEY" } `
-              -OutFile "$env:TEMP\profile.zip" -UseBasicParsing -ErrorAction Stop
-            Expand-Archive -Path "$env:TEMP\profile.zip" -DestinationPath C:\work -Force
-            Write-Host "restored $((Get-ChildItem C:\work -Recurse -File).Count) files from Supabase"
-          } catch {
-            Write-Host "no saved profile yet - starting fresh"
-          }
+        continue-on-error: true
+        run: .\scripts\restore.ps1
 
       - name: Self-provision apps from C:\work\apps.txt
         shell: powershell
-        run: |
-          $manifest = "C:\work\apps.txt"
-          if (-not (Test-Path $manifest)) {
-            @(
-              "# One package per line. Installed on every boot.",
-              "# winget ids:  https://winget.run  e.g. Mozilla.Firefox",
-              "# choco ids:   prefix with choco:  e.g. choco:googlechrome",
-              "# Mozilla.Firefox",
-              "# 7zip.7zip",
-              "# Microsoft.VisualStudioCode",
-              "# choco:notepadplusplus"
-            ) | Set-Content -Path $manifest -Encoding UTF8
-            Write-Host "created default apps.txt - edit it on the machine to add apps"
-          }
-          $haveWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
-          $haveChoco  = [bool](Get-Command choco  -ErrorAction SilentlyContinue)
-          Get-Content $manifest | ForEach-Object {
-            $line = $_.Trim()
-            if (-not $line -or $line.StartsWith("#")) { return }
-            if ($line.StartsWith("choco:")) {
-              $id = $line.Substring(6)
-              if ($haveChoco) { Write-Host "choco install $id"; choco install $id -y --no-progress | Out-Null }
-              else { Write-Host "skip $id - choco not available" }
-            } else {
-              if ($haveWinget) {
-                Write-Host "winget install $line"
-                winget install --id $line --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
-              } else { Write-Host "skip $line - winget not available" }
-            }
-          }
-          Write-Host "provisioning done"
+        continue-on-error: true
+        run: .\scripts\provision.ps1
 
       - name: Start background sync to Supabase
         shell: powershell
         env:
           SB_URL: ${{ secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        continue-on-error: true
         run: |
-          $sync = @'
-$url = $env:SB_URL
-$key = $env:SB_KEY
-$log = "C:\sync.log"
-while ($true) {
-  Start-Sleep -Seconds 300
-  try {
-    if (Test-Path C:\work) {
-      Compress-Archive -Path C:\work\* -DestinationPath "$env:TEMP\profile.zip" -Force -ErrorAction Stop
-      Invoke-RestMethod -Method Post -Uri "$url/storage/v1/object/handoff/profile.zip" `
-        -Headers @{ Authorization = "Bearer $key"; "x-upsert" = "true" } `
-        -InFile "$env:TEMP\profile.zip" -ContentType "application/zip" | Out-Null
-      Add-Content $log "$(Get-Date -Format o) synced $((Get-Item "$env:TEMP\profile.zip").Length) bytes"
-    }
-  } catch {
-    Add-Content $log "$(Get-Date -Format o) sync FAILED: $_"
-  }
-}
-'@
-          Set-Content -Path C:\sync.ps1 -Value $sync -Encoding UTF8
-          Start-Process powershell -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-File","C:\sync.ps1" -WindowStyle Hidden
+          Start-Process powershell -ArgumentList "-NoProfile","-ExecutionPolicy","Bypass","-File","$env:GITHUB_WORKSPACE\scripts\sync.ps1" -WindowStyle Hidden
           Write-Host "background sync started - C:\work uploads to Supabase every 5 minutes"
 
       - name: Keep session alive (max 6 hours)
