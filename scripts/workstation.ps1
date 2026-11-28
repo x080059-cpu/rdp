@@ -45,7 +45,20 @@ RULE OF THUMB
 "@
 $ref | Set-Content -Path "C:\work\WORKSTATION.txt" -Encoding ASCII
 
-# 4. desktop shortcut that opens a console already in the tools folder
+# 4. sync as a scheduled task: Start-Process dies when the triggering shell
+#    closes (proven with WinRM), a task survives
+try {
+    $a = New-ScheduledTaskAction -Execute "powershell.exe" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File C:\work\tools\sync.ps1 -Once" -WorkingDirectory $tools
+    $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $st = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+    Register-ScheduledTask -TaskName "WorkstationSync" -Action $a -Trigger $t -Settings $st -Force | Out-Null
+    Write-Host "scheduled task WorkstationSync registered (every 5 min)"
+} catch {
+    Write-Host "scheduled task failed: $_"
+}
+
+# 5. desktop shortcut that opens a console already in the tools folder
 try {
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut("C:\Users\runneradmin\Desktop\GPU Workstation.lnk")
