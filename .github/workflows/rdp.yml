@@ -1,0 +1,41 @@
+name: Windows RDP via Tailscale
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Enable RDP and set password
+        shell: powershell
+        run: |
+          # Turn on Remote Desktop
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          # Allow RDP through the firewall
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          # Set the password for the runner admin account
+          $pwd = ConvertTo-SecureString "${{ secrets.RDP_PASSWORD }}" -AsPlainText -Force
+          Set-LocalUser -Name "runneradmin" -Password $pwd
+          Write-Host "RDP enabled. Username: runneradmin"
+
+      - name: Install and join Tailscale
+        shell: powershell
+        run: |
+          $msi = "$env:TEMP\tailscale.msi"
+          Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/windows/tailscale-setup-latest-amd64.msi" -OutFile $msi
+          Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait
+          Start-Sleep -Seconds 15
+          Start-Service Tailscale -ErrorAction SilentlyContinue
+          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=github-rdp
+          Start-Sleep -Seconds 10
+          & "C:\Program Files\Tailscale\tailscale.exe" ip -4
+
+      - name: Keep session alive (max 6 hours)
+        shell: powershell
+        run: |
+          while ($true) {
+            Write-Host "$(Get-Date -Format o) - RDP is alive"
+            Start-Sleep -Seconds 300
+          }
