@@ -3,9 +3,10 @@ name: Windows RDP via Tailscale
 on:
   workflow_dispatch:
   schedule:
-    # every 6 hours, aligned to the job's 6h cap so a fresh box is queued
+    # every 2 hours: a run that dies early is replaced within 2h instead of 6h.
+    # Runs queue behind the live job and collapse (one pending per concurrency group).
     # to take over the moment the old one is killed
-    - cron: "0 */6 * * *"
+    - cron: "0 */2 * * *"
 
 concurrency:
   # one live machine at a time. cancel-in-progress: false makes the new run
