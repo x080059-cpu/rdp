@@ -1,0 +1,36 @@
+name: RDP watchdog
+
+# GitHub only starts a run when one is queued. If a run fails early (as one did
+# when publishing the IP returned 401), the box is gone until the next 6-hour
+# cron. This checks every 20 minutes and starts a replacement immediately.
+
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  ensure-a-pc-exists:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Start the PC if none is running
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          live=$(gh run list --repo "$REPO" --workflow "Windows RDP via Tailscale" \
+                --status in_progress --limit 5 --json databaseId --jq 'length')
+          queued=$(gh run list --repo "$REPO" --workflow "Windows RDP via Tailscale" \
+                --status queued --limit 5 --json databaseId --jq 'length')
+          echo "in_progress=$live queued=$queued"
+          if [ "$live" -eq 0 ] && [ "$queued" -eq 0 ]; then
+            gh workflow run "Windows RDP via Tailscale" --repo "$REPO"
+            echo "no PC alive - dispatched a fresh run"
+          else
+            echo "PC already running or queued - nothing to do"
+          fi
