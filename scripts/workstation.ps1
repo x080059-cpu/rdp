@@ -73,7 +73,32 @@ try {
     Write-Host "GPUQueue task failed: $_"
 }
 
-# 6. desktop shortcut that opens a console already in the tools folder
+# 6. MCP server: lets an agent on your phone drive this box (shell + files + GPU)
+Copy-Item "$env:GITHUB_WORKSPACE\scripts\pc_mcp.py" -Destination $tools -Force
+try {
+    powershell -NoProfile -Command "python -m pip install -q 'mcp<2'" | Out-Null
+    $tok = $env:SB_KEY
+    if (-not $tok) { $tok = (Get-Content "$tools\gpu.env" | Where-Object { $_ -like "SB_KEY=*" }) -replace "SB_KEY=", "" }
+    @(
+        "@echo off"
+        "set MCP_TOKEN=$tok"
+        "set MCP_WORKDIR=C:\work"
+        "cd /d C:\work\tools"
+        "python C:\work\tools\pc_mcp.py --port 8090"
+    ) | Set-Content -Path "$tools\mcp.cmd" -Encoding ASCII
+
+    $ma = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c C:\work\tools\mcp.cmd" -WorkingDirectory $tools
+    $mt = New-ScheduledTaskTrigger -AtStartup
+    $ms = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName "PCMcp" -Action $ma -Trigger $mt -Settings $ms -RunLevel Highest -Force | Out-Null
+    # start it now as well, so the endpoint is live without waiting for a reboot
+    Schtasks /run /tn PCMcp | Out-Null
+    Write-Host "MCP server registered on port 8090"
+} catch {
+    Write-Host "MCP setup failed: $_"
+}
+
+# 7. desktop shortcut that opens a console already in the tools folder
 try {
     $ws = New-Object -ComObject WScript.Shell
     $lnk = $ws.CreateShortcut("C:\Users\runneradmin\Desktop\GPU Workstation.lnk")
