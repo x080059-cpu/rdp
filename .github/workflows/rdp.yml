@@ -47,10 +47,10 @@ jobs:
           # --ephemeral: the node self-deletes when it disconnects, so a dead box
           # stops squatting the hostname and the replacement comes back as
           # "github-rdp" instead of drifting to "github-rdp-2", "-3", ...
-          & $exe up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=github-rdp --ephemeral
+          & $exe up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=pc --ephemeral
           if ($LASTEXITCODE -ne 0) {
             Write-Host "ephemeral join failed ($LASTEXITCODE) - falling back to a persistent node"
-            & $exe up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=github-rdp
+            & $exe up --authkey="${{ secrets.TAILSCALE_AUTH_KEY }}" --hostname=pc
           }
           if ($LASTEXITCODE -ne 0) { throw "tailscale up failed with exit code $LASTEXITCODE" }
           Start-Sleep -Seconds 5
