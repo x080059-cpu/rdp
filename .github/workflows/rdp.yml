@@ -80,6 +80,15 @@ jobs:
         continue-on-error: true
         run: .\scripts\restore.ps1
 
+      # Large permanent storage. rclone's terabox backend needs only the 'ndus'
+      # cookie value, so no GUI is involved. If the mount fails the box keeps
+      # using the Supabase path - storage can never break the boot.
+      - name: Mount permanent cloud storage (1 TB)
+        shell: powershell
+        env:
+          TBX_NDUS: ${{ secrets.TBX_NDUS }}
+        continue-on-error: true
+        run: .\scripts\storage.ps1
       - name: Self-provision apps from C:\work\apps.txt
         shell: powershell
         continue-on-error: true
