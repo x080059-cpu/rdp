@@ -1,12 +1,13 @@
 name: TeraBox session health
 
-# TeraBox session cookies lapse if the account sits dormant, and the only
-# reliable cure is activity. This runs once a day: it exercises the session,
-# records the real quota, and opens a GitHub issue if the cookie ever stops
-# authenticating - so it is never a silent failure.
+# TeraBox session cookies lapse if an account sits dormant, and activity is the
+# cheapest insurance. This runs daily: it exercises the session, reports the
+# real quota, and opens a GitHub issue if the cookie ever stops authenticating,
+# so a dead session is never a silent failure.
 #
-# The origin matters: this account is on dm.terabox.com. Asking www.terabox.com
-# returns errno -6 "user not login" even with a perfectly good cookie.
+# The origin matters. This account exists on dm.terabox.com only: asking
+# www.terabox.com returns errno -6 "user not login" with a perfectly good
+# cookie, which is why other tools keep reporting a healthy cookie as expired.
 
 on:
   schedule:
@@ -38,27 +39,25 @@ jobs:
 
           echo "raw: ${resp:0:400}"
 
-          read -r errno expire free < <(printf '%s' "$resp" | python3 -c "
-import sys, json
-try:
-    d = json.load(sys.stdin)
-except Exception:
-    print('parse_error false 0'); raise SystemExit
-print(d.get('errno'), str(d.get('expire')).lower(), d.get('free', 0))
-")
-          echo "errno=$errno expire=$expire free_bytes=$free"
+          errno=$(printf '%s' "$resp" | jq -r '.errno // "no_json"')
+          expire=$(printf '%s' "$resp" | jq -r '.expire | tostring')
+          freeb=$(printf '%s' "$resp" | jq -r '.free // 0')
+          plan=$(printf '%s' "$resp" | jq -r '.extra.init_quota_type // "unknown"')
+
+          echo "errno=$errno expire=$expire plan=$plan"
+          echo "free_bytes=$freeb ($(( freeb / 1073741824 )) GiB)"
+          echo "### TeraBox: errno=$errno expire=$expire plan=$plan free=$(( freeb / 1073741824 )) GiB" >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$errno" != "0" ]; then
-            echo "::error::TeraBox rejected the session (errno $errno)"
+            echo "::error::TeraBox rejected the session (errno $errno). If this is -6 on www., the domain is wrong; on dm. it means a dead session."
             exit 1
           fi
 
           if [ "$expire" = "true" ]; then
-            echo "::error::TeraBox reports the session as expired"
+            echo "::error::TeraBox reports this session as expired"
             exit 1
           fi
 
-          python3 -c "print(f'OK - {int('${free:-0}')/1024**3:.1f} GiB free')" || true
           echo "session healthy"
 
       - name: Open an issue if the session is dead
@@ -68,7 +67,10 @@ print(d.get('errno'), str(d.get('expire')).lower(), d.get('free', 0))
           script: |
             const title = 'TeraBox session needs a fresh cookie';
             const open = await github.rest.issues.listForRepo({
-              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100
             });
             if (open.data.some(i => i.title === title)) {
               console.log('issue already open, not duplicating');
@@ -81,10 +83,10 @@ print(d.get('errno'), str(d.get('expire')).lower(), d.get('free', 0))
               body: [
                 'The daily health check could not authenticate to `dm.terabox.com`.',
                 '',
-                'Nothing is lost - the box falls back to the Supabase volume - but the 1 TB volume is offline until this is fixed.',
+                'Nothing is lost: the box falls back to the Supabase volume. But the 1 TB volume stays offline until this is fixed.',
                 '',
-                '**Fix:** log in at terabox.com, copy the `ndus` cookie value, and update the `TBX_NDUS` secret.',
+                '**Fix:** log in at terabox.com, copy the `ndus` cookie value, update the `TBX_NDUS` secret.',
                 '',
-                'Check the workflow log first: `errno -6` on `www.` is expected and harmless, only `dm.` counts.'
+                'Before pasting, check the workflow log: `errno -6` against `www.terabox.com` is expected and harmless. Only `dm.` counts.'
               ].join('\n')
             });
