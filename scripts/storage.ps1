@@ -134,11 +134,26 @@ if (-not $Cookie) {
                     Log "uploading $WorkDir -> $drive"
                     $r = Start-Process robocopy -ArgumentList @(
                         "`"$WorkDir`"", "`"$drive`"",
-                        "/E", "/XO", "/R:2", "/W:5", "/MT:8", "/NFL", "/NDL", "/NP",
-                        "/XD", "renders"
+                        "/E", "/XO", "/R:2", "/W:5", "/MT:8", "/NFL", "/NDL", "/NP"
                     ) -Wait -PassThru -NoNewWindow
                     Log "robocopy exit $($r.ExitCode) (0-7 = success)" 
                     Log "SUCCESS - $drive is live and mirrored"
+
+                    # keep mirroring for the rest of the 6 h run, so work done
+                    # in the session (edits, renders) is never lost on the wipe
+                    $loop = Join-Path $env:TEMP "mirrorloop.ps1"
+                    @"
+while (`$true) {
+  if (Test-Path '$drive') {
+    robocopy '$WorkDir' '$drive' /E /XO /R:1 /W:2 /MT:8 /NFL /NDL /NP | Out-Null
+  }
+  Start-Sleep -Seconds 300
+}
+"@ | Set-Content -Path $loop -Encoding ASCII
+                    Start-Process powershell -WindowStyle Hidden -ArgumentList @(
+                        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $loop
+                    )
+                    Log "background mirror running every 5 min"
                     exit 0
                 } catch { Log "mounted but not writable: $($_.Exception.Message)" }
             } else { Log "mount did not appear within 120 s" }
