@@ -15,6 +15,10 @@ concurrency:
   group: rdp-live
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   rdp:
     runs-on: windows-latest
@@ -87,6 +91,8 @@ jobs:
         shell: powershell
         env:
           TBX_NDUS: ${{ secrets.TBX_NDUS }}
+          TBX_DOMAIN: ${{ secrets.TBX_DOMAIN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         continue-on-error: true
         run: .\scripts\storage.ps1
       - name: Self-provision apps from C:\work\apps.txt
