@@ -119,21 +119,25 @@ if (-not $Cookie) {
                     Remove-Item (Join-Path $drive ".write-test") -Force
                     Log "mount is read-write - cloud storage active"
 
-                    Log "mirroring $WorkDir -> $drive"
+                    # PULL FIRST: on a fresh box C:\work is nearly empty, so anything
+                    # the cloud has from a previous session must come down before we
+                    # push. /XO = newest wins. NEVER /MIR here: purging would delete
+                    # the cloud copy before it was pulled down.
+                    if (-not $NoPull) {
+                        Start-Process robocopy -ArgumentList @(
+                            "`"$drive`"", "`"$WorkDir`"",
+                            "/E", "/XO", "/R:2", "/W:5", "/MT:8", "/NFL", "/NDL", "/NP"
+                        ) -Wait -NoNewWindow | Out-Null
+                        Log "pulled cloud -> local (newest wins, nothing deleted)"
+                    }
+
+                    Log "uploading $WorkDir -> $drive"
                     $r = Start-Process robocopy -ArgumentList @(
                         "`"$WorkDir`"", "`"$drive`"",
-                        "/MIR", "/R:2", "/W:5", "/MT:8", "/NFL", "/NDL", "/NP", "/XD", "renders"
+                        "/E", "/XO", "/R:2", "/W:5", "/MT:8", "/NFL", "/NDL", "/NP",
+                        "/XD", "renders"
                     ) -Wait -PassThru -NoNewWindow
-                    Log "robocopy exit $($r.ExitCode)"
-
-                    if (-not $NoPull) {
-                        # bring back anything only the cloud has (previous session)
-                        Start-Process robocopy -ArgumentList @(
-                            "`"$drive`"", "`"$WorkDir`"", "/E", "/R:2", "/W:5", "/MT:8",
-                            "/NFL", "/NDL", "/NP", "/XC", "/XN"
-                        ) -Wait -NoNewWindow | Out-Null
-                        Log "pulled cloud -> local"
-                    }
+                    Log "robocopy exit $($r.ExitCode) (0-7 = success)" 
                     Log "SUCCESS - $drive is live and mirrored"
                     exit 0
                 } catch { Log "mounted but not writable: $($_.Exception.Message)" }
